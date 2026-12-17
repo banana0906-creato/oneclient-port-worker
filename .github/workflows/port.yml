@@ -1,0 +1,35 @@
+name: Fabric 26.4 batch port
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: Ephemeral encryption public key
+        required: true
+        type: string
+      batch:
+        description: Public source metadata only
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: port-26-4
+  cancel-in-progress: false
+jobs:
+  port:
+    if: github.repository == 'banana0906-creato/oneclient-port-worker' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile and run isolated Fabric checks
+        run: /usr/bin/python3 -B worker.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: port-26-4
+          path: out/bundle.bin
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
