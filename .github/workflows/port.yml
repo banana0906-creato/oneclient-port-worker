@@ -2,6 +2,10 @@ name: Fabric 26.4 batch port
 on:
   workflow_dispatch:
     inputs:
+      mirror:
+        description: Optional encrypted delivery to the owner's host
+        required: false
+        type: string
       recipient:
         description: Ephemeral encryption public key
         required: true
@@ -31,5 +35,13 @@ jobs:
           name: port-26-4
           path: out/bundle.bin
           retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: inputs.mirror == 'home-v1'
+        with:
+          name: home-26-4
+          path: out/windows.bin
+          retention-days: 3
           compression-level: 0
           if-no-files-found: error
