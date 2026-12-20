@@ -1,7 +1,7 @@
 """Batch Fabric 26.3 to 26.4 or 26.4.1 builds. No user credentials or submitted build scripts."""
 import concurrent.futures, hashlib, json, os, re, shutil, subprocess, tempfile, urllib.request, zipfile
 from pathlib import Path
-from source import archive, extract, jar_matches, check_output, digest, LICENSES, FAST_XP
+from source import PortError, archive, extract, jar_matches, check_output, digest, LICENSES, FAST_XP
 
 BASE=Path(__file__).resolve().parent
 def parse(job):
@@ -128,6 +128,22 @@ def seal(report,recipient):
     wrapped=key.encrypt(secret,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))
     return wrapped+nonce+AESGCM(secret).encrypt(nonce,json.dumps(report).encode(),b"fabric-26.4-v1")
 
+def rejection(stage,error):
+    # No arbitrary exception text, paths or compiler output cross the boundary.
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):return "timeout"
+    if stage=="fabric":return "fabric"
+    if isinstance(error,PortError):
+        codes={"找不到對應來源標籤":"tag","無法下載對應原始碼":"fetch","找不到可保留的授權":"license_file",
+               "需要標準 Fabric":"layout","只支援 Java":"language","標籤和來源":"version","原始碼模組身分":"identity",
+               "模組有未解析":"placeholder","原始碼封裝":"size","原始碼解壓":"size","目錄含重複":"layout",
+               "原始碼路徑":"archive","不接受":"archive"}
+        return next((v for k,v in codes.items() if str(error).startswith(k)),"build")
+    if isinstance(error, (zipfile.BadZipFile,UnicodeError,json.JSONDecodeError)):return "archive"
+    if isinstance(error, OSError):return "fetch"
+    if isinstance(error, RuntimeError) and str(error)=="sandbox":return "compile"
+    if isinstance(error, ValueError) and str(error) in ("pin","output","size"):return str(error)
+    return "build"
+
 def main():
     import base64
     event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -159,7 +175,7 @@ def main():
                     report[key]=dict(id=job["mod_id"],sha256=digest(jar),target=job["target_version"],ref=ref,verified=True,jar=data)
             except Exception as error:
                 print("Rejected",stage,type(error).__name__)
-                report[key]=dict(verified=False,stage=stage)
+                report[key]=dict(verified=False,stage=stage,detail=rejection(stage,error))
     (output/"bundle.bin").write_bytes(seal(report,recipient))
     if event["inputs"].get("mirror") == "home-v1":
         (output/"windows.bin").write_bytes(seal(report,"MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAr55Zki0T4+h1kTHOJ50Y+Y+YpD+lnWsZWd+UD99l2zkF+ty7RKycbkR2mPQq3YY8RAgFhPsjhJe6rgc5xwCKsae4+1TtYg7lHjUvWfZaX9+5wCzZgcez4MkmGMrVjuprXBBxAnXKRApDUVADEASCmnYDAiiuL1I8NHCcRFq9nkqP6kuV2f58lryV03aZTuI5JhuTIIFLVYxr8Nzc3SIr4Y1Heem2d1gRCWSR5C9PAWe9bCVO5qqskpIqfN3Pi3D5jW/CXb0THHRWeWI3v6BnyOmV+XL5AT5M6FfEggBYtFKRrr4CoxqNn0yXP2SK7POslj/bHmZkv9P9vofC8Wc+q51eUz8LMkEFuCDhh3We/wLap2kP7F0JHAtfEkTOmV2oJZPy0Ekw4ba+VxVA6Q+B86xh491hGpr9a/weGcXH4t+i1YQNZSDK4yOOCYl29NpMaHLNtcSi3z3prrttbNRIv0zbn9FvZfAIYg5nJBalegOfVSghdGc+qWbwcORgxECTAgMBAAE="))
