@@ -1,4 +1,4 @@
-"""Batch Fabric 26.3 to 26.4 builds. No user credentials or submitted build scripts."""
+"""Batch Fabric 26.3 to 26.4 or 26.4.1 builds. No user credentials or submitted build scripts."""
 import concurrent.futures, hashlib, json, os, re, shutil, subprocess, tempfile, urllib.request, zipfile
 from pathlib import Path
 from source import archive, extract, jar_matches, check_output, digest, LICENSES, FAST_XP
@@ -7,7 +7,7 @@ BASE=Path(__file__).resolve().parent
 def parse(job):
     if set(job) != set("mod_id source_version target_version installed_version source_url license original_hash".split()):
         raise ValueError("schema")
-    if (job["source_version"], job["target_version"]) != ("26.3","26.4") or job["license"] not in LICENSES:
+    if job["source_version"]!="26.3" or job["target_version"] not in ("26.4","26.4.1") or job["license"] not in LICENSES:
         raise ValueError("unsupported")
     for k,pattern in (("mod_id",r"[a-z][a-z0-9_-]{1,63}"),("installed_version",r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,79}"),("original_hash",r"[0-9a-f]{64}")):
         if not re.fullmatch(pattern,job[k]) or ".." in job[k]: raise ValueError(k)
@@ -16,7 +16,8 @@ def parse(job):
     if not m or ".." in url or len(url)>300: raise ValueError("source")
     return m[1]
 
-def runtime(root):
+def runtime(root,target):
+    suffix={"26.4":"","26.4.1":"-26.4.1"}[target]
     def get(row):
         name,(url,h)=row
         target=root/name
@@ -26,9 +27,11 @@ def runtime(root):
         if hashlib.new("sha256" if len(h)==64 else "sha1",data).hexdigest()!=h:raise ValueError(name)
         target.write_bytes(data)
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
-        list(pool.map(get,json.loads((BASE/"runtime.json").read_text()).items()))
+        list(pool.map(get,json.loads((BASE/f"runtime{suffix}.json").read_text()).items()))
+    with zipfile.ZipFile(root/"libs"/"client.jar") as mc:
+        if json.loads(mc.read("version.json"))["id"]!=target:raise ValueError("runtime target")
     with zipfile.ZipFile(next((root/"mods").glob("fabric-api*.jar"))) as z:
-        for name,h in json.loads((BASE/"modules.json").read_text()).items():
+        for name,h in json.loads((BASE/f"modules{suffix}.json").read_text()).items():
             data=z.read("META-INF/jars/"+name)
             if hashlib.sha256(data).hexdigest()!=h:raise ValueError(name)
             (root/"compile"/name).write_bytes(data)
@@ -105,12 +108,13 @@ def verify(root,work,job,jar):
     run(root,test,["javac","-proc:none","--release","25","-cp","/runtime/libs/*","-d","probe","NativePortCheck.java"])
     logs=run(root,test,["java","-XX:ActiveProcessorCount=2","-Xmx900m","-Duser.home=/tmp",
             "-Dfabric.gameJarPath=/runtime/libs/client.jar","-Dfabric.modsFolder=/job/mods",
-            "-cp","probe:/runtime/libs/*","NativePortCheck",job["mod_id"],"26.4"])
+            "-cp","probe:/runtime/libs/*","NativePortCheck",job["mod_id"],job["target_version"]])
     check_output(job,0,logs)
     output=test/"mods/result.jar"
     if output.is_symlink() or not output.is_file() or output.stat().st_size!=jar.stat().st_size or digest(jar)!=digest(output):
         raise ValueError("mutated")
 
+# Keep the v1 envelope compatible. Each verified result binds its exact target.
 def seal(report,recipient):
     from cryptography.hazmat.primitives import serialization, hashes
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -132,13 +136,15 @@ def main():
     jobs=json.loads(event["inputs"]["batch"])
     if not isinstance(jobs,list) or not 1<=len(jobs)<=6:raise ValueError("batch")
     for j in jobs: parse(j)
+    targets={j["target_version"] for j in jobs}
+    if len(targets)!=1:raise ValueError("mixed targets")
     if len({j["original_hash"] for j in jobs})!=len(jobs):raise ValueError("duplicate")
     output=BASE/"out"
     output.mkdir()
     report={}
     with tempfile.TemporaryDirectory() as rt:
         root=Path(rt)
-        runtime(root)
+        runtime(root,jobs[0]["target_version"])
         subprocess.run(["docker","pull","eclipse-temurin:25-jdk"],check=True,timeout=100)
         for job in jobs:
             key=job["original_hash"]
@@ -150,7 +156,7 @@ def main():
                     stage="fabric"
                     verify(root,work,job,jar)
                     data=base64.b64encode(jar.read_bytes()).decode("ascii")
-                    report[key]=dict(id=job["mod_id"],sha256=digest(jar),target="26.4",ref=ref,verified=True,jar=data)
+                    report[key]=dict(id=job["mod_id"],sha256=digest(jar),target=job["target_version"],ref=ref,verified=True,jar=data)
             except Exception as error:
                 print("Rejected",stage,type(error).__name__)
                 report[key]=dict(verified=False,stage=stage)

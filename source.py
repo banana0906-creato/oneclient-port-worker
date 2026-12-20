@@ -41,7 +41,6 @@ def jar_matches(file, request):
         return False
 
 
-FAMILY = "26.4"
 FAST_XP = "eb109808fb4e9a605db6c5f6e42b62c69ae640724cce1dc1470d43f41f012454"
 PINS = {("shikaru0/fast-xp", FAST_XP): "8b206fa4fcbd203898691b9f93d587093cf5035c"}
 LICENSES = "MIT Apache-2.0 BSD-2-Clause BSD-3-Clause ISC MPL-2.0 GPL-2.0-only GPL-2.0-or-later GPL-3.0-only GPL-3.0-or-later LGPL-2.1-only LGPL-2.1-or-later LGPL-3.0-only LGPL-3.0-or-later".split()
@@ -108,8 +107,8 @@ def extract(source,data,r):
     m=json.loads(path.read_text(encoding='utf-8-sig'))
     if m['id']!=r['mod_id'] or m.get('license')!=r['license'] or m.get('jars'):
         raise PortError("原始碼模組身分、授權或內嵌相依無法確認。")
-    m['version']=r['installed_version'].split('+')[0]+'+oneclient.mc'+FAMILY
-    m['depends']['minecraft']=FAMILY
+    m['version']=r['installed_version'].split('+')[0]+'+oneclient.mc'+r['target_version']
+    m['depends']['minecraft']=r['target_version']
     if '$'+'{' in json.dumps(m):raise PortError("模組有未解析的版本參數。")
     path.write_text(json.dumps(m,indent=2)+'\n',encoding='utf8',newline='\n')
     return java,res
